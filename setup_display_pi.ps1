@@ -73,7 +73,7 @@ try {
 if (-not $User) { $User = if ($interactive) { Read-Value "Pi username" "ftc" } else { "ftc" } }
 
 # --- Running the setup on a Pi ----------------------------------------------
-# The shell scripts in pi\ do the work on the Pi (pi\setup.sh runs the numbered steps).
+# pi\setup.sh does the work on the Pi (with the launcher and templates next to it).
 # The folder is copied to ~/ftc-pi-setup on the Pi with scp, setup.sh is started in the
 # background there (so a dropped connection doesn't stop it), and this script follows its
 # log until it writes its exit code.
