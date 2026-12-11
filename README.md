@@ -1,4 +1,6 @@
 # FTC_Pi_setup
+**Repos:** [FTC_Display_Manager](https://github.com/thenetworkgrinch/FTC_Display_Manager) (OBS switcher) · FTC_Pi_setup (this one: Raspberry Pi field displays)
+
 Turns Raspberry Pis into full-screen FTC field displays. Each Pi opens one event's audience display from the
 FTC Live scoring system, `http://<scoring system>/event/<event code>/display`, in Chromium kiosk mode every time
 it boots. You set the Pis up from a Windows computer over the network; you never need to log in to a Pi.
