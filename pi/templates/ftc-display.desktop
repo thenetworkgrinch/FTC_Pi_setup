@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=FTC Display
+Comment=Opens the FTC Live audience display full screen (FTC_Pi_setup)
+Exec=@HOME@/ftc-display.sh
+X-GNOME-Autostart-enabled=true

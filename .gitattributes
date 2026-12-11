@@ -1,4 +1,6 @@
-# Windows scripts keep Windows line endings
+# Windows scripts keep Windows line endings; everything that runs on the Pi keeps Unix ones
 *.bat text eol=crlf
 *.ps1 text eol=crlf
+*.sh  text eol=lf
+pi/templates/* text eol=lf
 *.md  text

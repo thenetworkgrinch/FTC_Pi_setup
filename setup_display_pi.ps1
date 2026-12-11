@@ -1,4 +1,5 @@
-# Sets up Raspberry Pis as kiosk displays for FTC events. On each Pi, over SSH, it:
+# Sets up Raspberry Pis as kiosk displays for FTC events. It copies the shell scripts in
+# pi\ to each Pi with scp, runs pi/setup.sh there and shows its output. On each Pi that:
 #   - turns on desktop autologin and turns off screen blanking
 #   - installs a launcher that waits for the scoring system, then opens Chromium
 #     full screen (kiosk) at http://<scoring>/event/<code>/display and restarts it
@@ -71,106 +72,71 @@ try {
 }
 if (-not $User) { $User = if ($interactive) { Read-Value "Pi username" "ftc" } else { "ftc" } }
 
-# --- Script that runs on the Pi ---------------------------------------------
-$remoteTemplate = @'
-set -e
-PW=$(printf '%s' '__PASS_B64__' | base64 -d)
-URL='__URL__'
-SCORING='__SCORING__'
-as_root() { printf '%s\n' "$PW" | sudo -S -p '' "$@"; }
+# --- Running the setup on a Pi ----------------------------------------------
+# The shell scripts in pi\ do the work on the Pi (pi\setup.sh runs the numbered steps).
+# The folder is copied to ~/ftc-pi-setup on the Pi with scp, setup.sh is started in the
+# background there (so a dropped connection doesn't stop it), and this script follows its
+# log until it writes its exit code.
+$piDir = Join-Path $PSScriptRoot "pi"
+if (-not (Test-Path (Join-Path $piDir "setup.sh"))) { Write-Host "Missing $piDir\setup.sh" -ForegroundColor Red; exit 1 }
+$sshOpts = @("-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10")
 
-as_root true || { echo "sudo failed: wrong password?"; exit 1; }
-echo "== Pi: $(. /etc/os-release; echo $PRETTY_NAME)"
-
-if ! command -v chromium >/dev/null && ! command -v chromium-browser >/dev/null; then
-    echo "== Installing Chromium"
-    as_root apt-get update -q
-    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q chromium
-fi
-
-echo "== Desktop autologin, no screen blanking"
-as_root raspi-config nonint do_boot_behaviour B4
-as_root raspi-config nonint do_blanking 1
-
-echo "== Installing kiosk launcher"
-mkdir -p "$HOME/.config/autostart"
-cat > "$HOME/ftc-display.sh.new" <<'EOF'
-#!/bin/bash
-# FTC display kiosk. Settings are in ~/ftc-display.conf
-. "$HOME/ftc-display.conf"
-exec >>"$HOME/ftc-display.log" 2>&1
-exec 9>"/tmp/ftc-display-$USER.lock"
-flock -n 9 || { echo "$(date) already running"; exit 0; }
-BROWSER=$(command -v chromium || command -v chromium-browser)
-PROFILE="$HOME/.config/ftc-display-profile"
-OZONE=; [ -n "$WAYLAND_DISPLAY" ] && OZONE=--ozone-platform=wayland
-echo "$(date) waiting for $SCORING"
-until curl -s -o /dev/null --max-time 3 "http://$SCORING/"; do sleep 3; done
-while true; do
-    echo "$(date) opening $URL"
-    # Stop Chromium offering to "restore pages" after a power cut
-    sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' \
-        "$PROFILE/Default/Preferences" 2>/dev/null || true
-    "$BROWSER" $OZONE --kiosk --user-data-dir="$PROFILE" \
-        --noerrdialogs --disable-infobars --no-first-run --disable-session-crashed-bubble \
-        --disable-features=Translate --password-store=basic \
-        --autoplay-policy=no-user-gesture-required \
-        --check-for-update-interval=31536000 "$URL"
-    sleep 2
-done
-EOF
-chmod +x "$HOME/ftc-display.sh.new"
-mv -f "$HOME/ftc-display.sh.new" "$HOME/ftc-display.sh"   # replace, don't overwrite, in case it is running
-printf "URL='%s'\nSCORING='%s'\n" "$URL" "$SCORING" > "$HOME/ftc-display.conf"
-
-cat > "$HOME/.config/autostart/ftc-display.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=FTC Display
-Exec=$HOME/ftc-display.sh
-X-GNOME-Autostart-enabled=true
-EOF
-
-NEWHOST='__NEWHOST__'
-if [ -n "$NEWHOST" ] && [ "$NEWHOST" != "$(hostname)" ]; then
-    echo "== Renaming $(hostname) to $NEWHOST"
-    as_root raspi-config nonint do_hostname "$NEWHOST"
-fi
-
-echo "== Done: $URL"
-if [ "__REBOOT__" = 1 ]; then
-    echo "== Rebooting"
-    as_root systemd-run --on-active=3 systemctl reboot >/dev/null 2>&1
-fi
-'@
+function Write-SetupFailed($piHost, $why) {
+    Write-Host "Setup of $piHost failed: $why" -ForegroundColor Red
+    Write-Host "Check it's on and reachable (try its IP if the name doesn't work) and the password is right." -ForegroundColor Red
+    Write-Host "If SSH said the host identification changed: another device may be using the name $piHost. If you're sure this Pi was re-imaged, run: ssh-keygen -R $piHost" -ForegroundColor Red
+}
 
 # Sets up one Pi (renaming it to $newName if given); returns $true if it worked
 function Install-Pi($piHost, $newName, $eventCode, $pass) {
     $url = "http://$ScoringIp/event/$eventCode/display"
     $rename = if ($newName) { ", renaming it to $newName" } else { "" }
     Write-Host "`n=== Setting up $User@$piHost to show $url$rename" -ForegroundColor Cyan
-    $remote = $remoteTemplate.Replace('__PASS_B64__', [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pass))).
-                              Replace('__URL__', $url).
-                              Replace('__SCORING__', $ScoringIp).
-                              Replace('__NEWHOST__', $newName).
-                              Replace('__REBOOT__', $(if ($NoReboot) { '0' } else { '1' })).
-                              Replace("`r", "")
-    $env:PI_PASS = $pass   # read by the askpass helper when ssh asks for the password
+    $target = "$User@$piHost"
+    $env:PI_PASS = $pass   # read by the askpass helper when ssh/scp ask for the password
+
+    # 1. Copy the pi folder over, replacing any copy from an earlier run
+    & ssh @sshOpts $target "rm -rf ~/ftc-pi-setup && mkdir ~/ftc-pi-setup"
+    if ($LASTEXITCODE -ne 0) { Write-SetupFailed $piHost "couldn't connect (ssh exit $LASTEXITCODE)"; return $false }
+    & scp -q -r @sshOpts @((Get-ChildItem $piDir).FullName) "${target}:ftc-pi-setup/"
+    if ($LASTEXITCODE -ne 0) { Write-SetupFailed $piHost "couldn't copy the setup scripts (scp exit $LASTEXITCODE)"; return $false }
+
+    # 2. Start setup.sh in the background. The password goes over ssh's input, never on a command line.
+    #    (sed drops Windows line endings, in case git or an editor added them.)
+    $reboot = if ($NoReboot) { "0" } else { "1" }
+    $start = "read -r PW; export PW; cd ~/ftc-pi-setup && sed -i 's/\r$//' *.sh templates/* && " +
+             "setsid nohup bash setup.sh '$url' '$ScoringIp' '$newName' '$reboot' </dev/null >setup.log 2>&1 &"
     try {
-        # Upload to a private temp file, then run it (so nothing on the Pi can eat the script from stdin)
-        [IO.File]::WriteAllText($scriptFile, $remote)   # UTF-8, no BOM, LF endings
-        $run = 'umask 077; f=$(mktemp); cat > $f; bash $f </dev/null; rc=$?; rm -f $f; exit $rc'
-        $p = Start-Process ssh -NoNewWindow -Wait -PassThru -RedirectStandardInput $scriptFile `
-            -ArgumentList "-o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 $User@$piHost `"$run`""
-        $code = $p.ExitCode
+        [IO.File]::WriteAllText($passFile, "$pass`n")
+        $p = Start-Process ssh -NoNewWindow -Wait -PassThru -RedirectStandardInput $passFile `
+            -ArgumentList (($sshOpts -join " ") + " $target `"$start`"")
     } finally {
-        Remove-Item $scriptFile -ErrorAction SilentlyContinue
+        Remove-Item $passFile -ErrorAction SilentlyContinue
     }
-    if ($code -ne 0) {
-        Write-Host "Setup of $piHost failed (exit $code). Check it's on and reachable (try its IP if the name doesn't work) and the password is right." -ForegroundColor Red
-        Write-Host "If SSH said the host identification changed: another device may be using the name $piHost. If you're sure this Pi was re-imaged, run: ssh-keygen -R $piHost" -ForegroundColor Red
-        return $false
+    if ($p.ExitCode -ne 0) { Write-SetupFailed $piHost "couldn't start the setup script (ssh exit $($p.ExitCode))"; return $false }
+
+    # 3. Follow its log until it writes its exit code. Only complete lines are shown until it's done.
+    $shown = 0; $misses = 0; $status = ""
+    while (-not $status) {
+        Start-Sleep -Seconds 2
+        $from = $shown + 1
+        $poll = "s=`$(cat ~/ftc-pi-setup/status 2>/dev/null); " +
+                "if [ -z `$s ]; then e=`$(wc -l < ~/ftc-pi-setup/setup.log); else e='`$'; fi; " +
+                "{ [ `$e = '`$' ] || [ `$e -ge $from ]; } && sed -n $from,`${e}p ~/ftc-pi-setup/setup.log; " +
+                "echo @@STATUS=`$s"
+        $out = & ssh @sshOpts $target $poll
+        if ($LASTEXITCODE -ne 0) {
+            if (++$misses -ge 15) { Write-SetupFailed $piHost "lost contact with the Pi for 30 seconds"; return $false }
+            continue
+        }
+        $misses = 0
+        foreach ($line in $out) {
+            if ($line -like "@@STATUS=*") { $status = $line.Substring(9).Trim() }
+            else { Write-Host $line; $shown++ }
+        }
     }
+    if ($status -ne "0") { Write-SetupFailed $piHost "the setup script stopped with an error (exit $status); see its output above, or ~/ftc-pi-setup/setup.log on the Pi"; return $false }
+
     if ($newName -and $newName -ne $piHost) {
         # The old name now belongs to no Pi (or to the next freshly imaged one): forget its SSH key,
         # so connecting to that name later doesn't fail with "host identification has changed"
@@ -193,7 +159,7 @@ function Read-NewHostname($current) {
 
 # --- Set up each Pi -----------------------------------------------------------
 $askpass    = Join-Path $env:TEMP "ftc_askpass_$PID.cmd"
-$scriptFile = Join-Path $env:TEMP "ftc_pisetup_$PID.sh"
+$passFile   = Join-Path $env:TEMP "ftc_pipass_$PID.txt"
 Set-Content -Path $askpass -Encoding ascii -Value '@powershell -NoProfile -Command "[Console]::Out.Write($env:PI_PASS)"'
 $env:SSH_ASKPASS = $askpass
 $env:SSH_ASKPASS_REQUIRE = "force"
@@ -233,7 +199,7 @@ try {
         }
     }
 } finally {
-    Remove-Item $askpass, $scriptFile -ErrorAction SilentlyContinue
+    Remove-Item $askpass, $passFile -ErrorAction SilentlyContinue
     Remove-Item Env:PI_PASS, Env:SSH_ASKPASS, Env:SSH_ASKPASS_REQUIRE -ErrorAction SilentlyContinue
 }
 

@@ -74,13 +74,29 @@ answers to that name (e.g. the next freshly imaged one) connects without a warni
 It's safe to run again at any time, for example to change a Pi's event.
 
 ## What the setup does on each Pi
-- Turns on automatic login to the desktop, so the Pi starts the display without a keyboard.
-- Turns off screen blanking, so the display never goes to sleep.
-- Installs Chromium if it's missing.
-- Saves the display address in `~/ftc-display.conf` and installs the launcher `~/ftc-display.sh`.
-- Adds the launcher to desktop autostart (`~/.config/autostart/ftc-display.desktop`).
-- Gives the Pi its new hostname, if you gave one.
-- Reboots the Pi (unless `-NoReboot`).
+Everything that runs on the Pi is a short shell script in [`pi/`](pi), one per step, so you can read
+exactly what it does. `setup_display_pi.ps1` copies the folder to `~/ftc-pi-setup` on the Pi with `scp`,
+starts [`pi/setup.sh`](pi/setup.sh) there in the background, and shows its output as it runs. If the
+connection drops, the setup carries on on the Pi.
+
+| Script | What it does |
+|---|---|
+| [`1-check.sh`](pi/1-check.sh) | Checks the password works for `sudo`, and shows the Pi's name and OS. |
+| [`2-chromium.sh`](pi/2-chromium.sh) | Installs Chromium if it's missing. |
+| [`3-desktop.sh`](pi/3-desktop.sh) | Turns on automatic login to the desktop (so the Pi starts the display without a keyboard) and turns off screen blanking. |
+| [`4-kiosk.sh`](pi/4-kiosk.sh) | Installs the launcher [`ftc-display.sh`](pi/ftc-display.sh) as `~/ftc-display.sh`, its settings `~/ftc-display.conf`, and the desktop autostart entry `~/.config/autostart/ftc-display.desktop`. |
+| [`5-hostname.sh`](pi/5-hostname.sh) | Gives the Pi its new hostname, if you gave one. |
+| [`6-reboot.sh`](pi/6-reboot.sh) | Reboots the Pi 10 seconds later (unless `-NoReboot`). |
+
+The settings file and the autostart entry are filled in from [`pi/templates/`](pi/templates):
+`@URL@`, `@SCORING@` and `@HOME@` are replaced with the display address, the scoring system and the
+user's home folder. [`pi/lib.sh`](pi/lib.sh) has the two helpers the steps share.
+
+On the Pi, `~/ftc-pi-setup/` keeps the scripts, the output of the last run (`setup.log`) and its exit code
+(`status`, `0` when it worked). You can run the setup on the Pi itself, too:
+```
+PW='<password>' bash ~/ftc-pi-setup/setup.sh http://192.168.6.198/event/ustxcensm2/display 192.168.6.198
+```
 
 ## What the Pi display does every time it boots
 - Waits until the scoring system answers, so it never gets stuck on an error page.
@@ -119,6 +135,8 @@ back on.
   rename a Pi on the Pi itself: `sudo raspi-config` → System Options → Hostname.)
 - **A Pi shows the desktop but no display**: it waits until the scoring system answers. Check the Pi is on
   the scoring network, and read its log with `ssh ftc@<pi hostname> cat ~/ftc-display.log`.
+- **A step failed**: the setup shows the step's output. The full output of the last run is on the Pi in
+  `~/ftc-pi-setup/setup.log`; the step scripts are next to it in `~/ftc-pi-setup/`.
 - **A hostname doesn't work**: use the Pi's IP address instead (hover over the network icon on its
   desktop to see it).
 
