@@ -79,15 +79,15 @@ Everything that runs on the Pi is in [`pi/`](pi), so you can read exactly what i
 [`pi/setup.sh`](pi/setup.sh) there in the background, and shows its output as it runs. If the connection
 drops, the setup carries on on the Pi.
 
-`setup.sh` has one section per step:
-1. Checks the password works for `sudo`, and shows the Pi's name and OS.
-2. Installs Chromium if it's missing.
-3. Turns on automatic login to the desktop (so the Pi starts the display without a keyboard) and turns off
+`setup.sh` shows the Pi's name and OS, then has one section per step. It uses `sudo`, so the Pi's user
+must be allowed to use it (the user made in Raspberry Pi Imager is).
+1. Installs Chromium if it's missing.
+2. Turns on automatic login to the desktop (so the Pi starts the display without a keyboard) and turns off
    screen blanking.
-4. Installs the launcher [`pi/ftc-display.sh`](pi/ftc-display.sh) as `~/ftc-display.sh`, its settings
+3. Installs the launcher [`pi/ftc-display.sh`](pi/ftc-display.sh) as `~/ftc-display.sh`, its settings
    `~/ftc-display.conf`, and the desktop autostart entry `~/.config/autostart/ftc-display.desktop`.
-5. Gives the Pi its new hostname, if you gave one.
-6. Reboots the Pi 10 seconds later (unless `-NoReboot`).
+4. Gives the Pi its new hostname, if you gave one.
+5. Reboots the Pi 10 seconds later (unless `-NoReboot`).
 
 The settings file and the autostart entry are filled in from [`pi/templates/`](pi/templates):
 `@URL@`, `@SCORING@` and `@HOME@` are replaced with the display address, the scoring system and the
