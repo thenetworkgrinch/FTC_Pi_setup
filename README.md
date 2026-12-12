@@ -137,7 +137,15 @@ back on.
   share a name, turn one off and run the setup on the other with a new hostname instead. (You can also
   rename a Pi on the Pi itself: `sudo raspi-config` → System Options → Hostname.)
 - **A Pi shows the desktop but no display**: it waits until the scoring system answers. Check the Pi is on
-  the scoring network, and read its log with `ssh ftc@<pi hostname> cat ~/ftc-display.log`.
+  the scoring network, and read its log with `ssh ftc@<pi hostname> cat ~/ftc-display.log`. If it keeps
+  saying `waiting for <scoring IP>` while the scoring system works on the scoring computer itself,
+  **check the firewall on the scoring computer**: if Windows marks its network as **Public**, Windows
+  Firewall blocks other devices from FTC Live. Allow port 80 in an administrator PowerShell on the
+  scoring computer:
+  ```
+  New-NetFirewallRule -DisplayName "FTC Live web server (TCP 80)" -Direction Inbound -Protocol TCP -LocalPort 80 -Action Allow -Profile Any
+  ```
+  The Pis open their displays within a few seconds once they can reach it; nothing needs rerunning.
 - **A step failed**: the setup shows the step's output. The full output of the last run is on the Pi in
   `~/ftc-pi-setup/setup.log`, next to `setup.sh`.
 - **A hostname doesn't work**: use the Pi's IP address instead (hover over the network icon on its
