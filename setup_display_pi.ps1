@@ -96,7 +96,7 @@ function Install-Pi($piHost, $newName, $eventCode, $pass) {
     $env:PI_PASS = $pass   # read by the askpass helper when ssh/scp ask for the password
 
     # 1. Copy the pi folder over, replacing any copy from an earlier run
-    & ssh @sshOpts $target "rm -rf ~/ftc-pi-setup && mkdir ~/ftc-pi-setup"
+    & ssh -n @sshOpts $target "rm -rf ~/ftc-pi-setup && mkdir ~/ftc-pi-setup"
     if ($LASTEXITCODE -ne 0) { Write-SetupFailed $piHost "couldn't connect (ssh exit $LASTEXITCODE)"; return $false }
     & scp -q -r @sshOpts @((Get-ChildItem $piDir).FullName) "${target}:ftc-pi-setup/"
     if ($LASTEXITCODE -ne 0) { Write-SetupFailed $piHost "couldn't copy the setup scripts (scp exit $LASTEXITCODE)"; return $false }
@@ -124,7 +124,7 @@ function Install-Pi($piHost, $newName, $eventCode, $pass) {
                 "if [ -z `$s ]; then e=`$(wc -l < ~/ftc-pi-setup/setup.log); else e='`$'; fi; " +
                 "{ [ `$e = '`$' ] || [ `$e -ge $from ]; } && sed -n $from,`${e}p ~/ftc-pi-setup/setup.log; " +
                 "echo @@STATUS=`$s"
-        $out = & ssh @sshOpts $target $poll
+        $out = & ssh -n @sshOpts $target $poll   # -n: never read this script's input (the prompts' answers)
         if ($LASTEXITCODE -ne 0) {
             if (++$misses -ge 15) { Write-SetupFailed $piHost "lost contact with the Pi for 30 seconds"; return $false }
             continue
